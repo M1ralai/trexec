@@ -25,6 +25,13 @@ type processGroup interface {
 	// This is the last resort — SIGKILL on Unix, TerminateJobObject on Windows.
 	terminate() error
 
+	// alive reports whether a process of the group is still running.
+	alive() bool
+
+	// detach makes close leave the remaining processes running. It is called
+	// when the command exited without a cancellation.
+	detach() error
+
 	// close releases any OS resources held by the group (e.g., Job Object handles).
 	// Must be called after all processes have exited.
 	close() error
@@ -32,6 +39,7 @@ type processGroup interface {
 	// pids returns the list of process IDs currently associated with this group.
 	pids() ([]int, error)
 
-	// setLimits applies resource boundaries to the group.
+	// setLimits applies resource boundaries to the group. Called before
+	// cmd.Start(). Returns ErrLimitsNotSupported if they cannot be enforced.
 	setLimits(limits *ResourceLimits) error
 }

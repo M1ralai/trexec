@@ -13,6 +13,10 @@ var (
 
 	// ErrNotStarted is returned when Wait() is called before a successful Start().
 	ErrNotStarted = errors.New("trexec: command not started")
+
+	// ErrLimitsNotSupported is returned by Start() when WithResourceLimits is
+	// used on a system that cannot enforce the limits.
+	ErrLimitsNotSupported = errors.New("trexec: resource limits are not supported on this system")
 )
 
 // ExitError represents a process that exited with a non-zero code or was killed.

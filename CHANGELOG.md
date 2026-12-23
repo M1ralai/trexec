@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.4.1] - 2026-12-23
+
+### Fixed
+- Windows: processes started by the command were not in its Job Object, so they could survive a kill.
+- A process that ignored the signal survived if the command itself exited in the grace period. trexec now waits for the whole group and kills what is left.
+- Windows: `WithResourceLimits` switched off the cleanup of the Job Object.
+- Windows: if the command cannot be put in a job, its children are now stopped with `taskkill`.
+
+### Changed
+- `WithResourceLimits` did nothing on Linux and macOS. `Start` now returns `ErrLimitsNotSupported` there.
+- On cancellation, `Wait` returns when the whole group has stopped, not only the command.
+
+---
+
 ## [0.4.0] - 2026-12-23
 
 ### Changed

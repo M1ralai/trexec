@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -116,7 +117,29 @@ func (g *unixProcessGroup) pids() ([]int, error) {
 }
 
 func (g *unixProcessGroup) setLimits(limits *ResourceLimits) error {
-	// On Unix, limits are managed via rlimit attributes or cgroups
+	return ErrLimitsNotSupported
+}
+
+func (g *unixProcessGroup) alive() bool {
+	g.mu.RLock()
+	pgid := g.pgid
+	g.mu.RUnlock()
+
+	// Any error means that there is nothing left that can be signaled.
+	if pgid == 0 || syscall.Kill(-pgid, 0) != nil {
+		return false
+	}
+	// On Linux, kill also succeeds for processes that have exited but were
+	// not reaped yet. In a container nobody may ever reap them.
+	if runtime.GOOS == "linux" {
+		if _, err := os.Stat("/proc/self/stat"); err == nil {
+			return len(findGroupPIDs(pgid)) > 0
+		}
+	}
+	return true
+}
+
+func (g *unixProcessGroup) detach() error {
 	return nil
 }
 
@@ -151,7 +174,8 @@ func findGroupPIDs(targetPGID int) []int {
 		if len(fields) >= 3 {
 			// fields[0]=state, fields[1]=ppid, fields[2]=pgrp
 			pgrp, err := strconv.Atoi(fields[2])
-			if err == nil && pgrp == targetPGID {
+			exited := fields[0] == "Z" || fields[0] == "X"
+			if err == nil && pgrp == targetPGID && !exited {
 				pids = append(pids, pid)
 			}
 		}

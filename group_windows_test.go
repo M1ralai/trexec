@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/M1ralai/trexec"
 )
 
@@ -49,4 +51,14 @@ func TestWindowsGracefulCtrlBreak(t *testing.T) {
 	if !result.Cancelled {
 		t.Error("expected cancelled=true")
 	}
+}
+
+func processAlive(pid int) bool {
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	event, err := windows.WaitForSingleObject(h, 0)
+	return err == nil && event == uint32(windows.WAIT_TIMEOUT)
 }

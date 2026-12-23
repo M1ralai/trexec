@@ -42,3 +42,7 @@ func TestUnixProcessGroupIsolation(t *testing.T) {
 		t.Error("expected cancelled=true")
 	}
 }
+
+func processAlive(pid int) bool {
+	return syscall.Kill(pid, 0) == nil
+}

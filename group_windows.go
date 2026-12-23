@@ -26,6 +26,28 @@ type windowsProcessGroup struct {
 	mu  sync.RWMutex
 	job windows.Handle
 	cmd *exec.Cmd
+
+	// limits is what is set on the job. Windows replaces all limits at once,
+	// so every change has to start from it.
+	limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+}
+
+// jobHandle returns the job, or 0 if there is none.
+func (g *windowsProcessGroup) jobHandle() windows.Handle {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.job
+}
+
+// applyLimits sets g.limits on the job. The caller holds the lock.
+func (g *windowsProcessGroup) applyLimits() error {
+	_, err := windows.SetInformationJobObject(
+		g.job,
+		windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&g.limits)),
+		uint32(unsafe.Sizeof(g.limits)),
+	)
+	return err
 }
 
 func newProcessGroup() (processGroup, error) {
@@ -36,28 +58,19 @@ func newProcessGroup() (processGroup, error) {
 		return &windowsProcessGroup{job: 0}, nil
 	}
 
-	// Set kill-on-close limit: when the last job handle is closed,
-	// all processes in the job are automatically terminated by the kernel.
-	// Also set SILENT_BREAKAWAY_OK to prevent ERROR_ACCESS_DENIED in nested CI runners.
-	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
-		BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{
-			LimitFlags: windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
-		},
-	}
-
-	_, err = windows.SetInformationJobObject(
-		job,
-		windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&info)),
-		uint32(unsafe.Sizeof(info)),
-	)
-	if err != nil {
+	// When the last handle of the job is closed, Windows terminates all of its
+	// processes. That also happens when this program crashes. Processes started
+	// by the command join the job, except if they are created with
+	// CREATE_BREAKAWAY_FROM_JOB.
+	g := &windowsProcessGroup{job: job}
+	g.limits.BasicLimitInformation.LimitFlags =
+		windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK
+	if err := g.applyLimits(); err != nil {
 		// If limit setting fails, close handle and operate in fallback mode
 		windows.CloseHandle(job)
-		return &windowsProcessGroup{job: 0}, nil
+		g.job = 0
 	}
-
-	return &windowsProcessGroup{job: job}, nil
+	return g, nil
 }
 
 func (g *windowsProcessGroup) setup(cmd *exec.Cmd) error {
@@ -83,16 +96,22 @@ func (g *windowsProcessGroup) activate(cmd *exec.Cmd) error {
 	}
 
 	// If a Job Object is available, attempt to assign the process to it
-	if g.job != 0 {
+	if job := g.jobHandle(); job != 0 {
 		processHandle, err := windows.OpenProcess(
 			windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_INFORMATION,
 			false,
 			uint32(cmd.Process.Pid),
 		)
 		if err == nil {
-			// Assign to Job Object
-			_ = windows.AssignProcessToJobObject(g.job, processHandle)
+			err = windows.AssignProcessToJobObject(job, processHandle)
 			windows.CloseHandle(processHandle)
+		}
+		if err != nil {
+			if g.limited() {
+				return fmt.Errorf("trexec: assign PID %d to the job: %w", cmd.Process.Pid, err)
+			}
+			// An empty job cannot stop anything: use the fallback instead.
+			g.close()
 		}
 	}
 
@@ -133,18 +152,20 @@ func (g *windowsProcessGroup) terminate() error {
 	var termErr error
 
 	// 1. Terminate Job Object if available
-	if g.job != 0 {
-		termErr = windows.TerminateJobObject(g.job, 1)
+	job := g.jobHandle()
+	if job != 0 {
+		termErr = windows.TerminateJobObject(job, 1)
 	}
 
-	// 2. Kill direct child process
 	if g.cmd != nil && g.cmd.Process != nil {
-		_ = g.cmd.Process.Kill()
-
-		// 3. Fallback tree kill for non-Job Object environments
-		if g.job == 0 {
+		// 2. Fallback tree kill for non-Job Object environments. It finds the
+		// children through the direct child, which must still be running.
+		if job == 0 {
 			fallbackTreeKill(g.cmd.Process.Pid)
 		}
+
+		// 3. Kill direct child process
+		_ = g.cmd.Process.Kill()
 	}
 
 	return termErr
@@ -216,68 +237,68 @@ func (g *windowsProcessGroup) pids() ([]int, error) {
 	return pids, nil
 }
 
-type jobObjectExtendedLimitInformation struct {
-	BasicLimitInformation struct {
-		PerProcessUserTimeLimit int64
-		PerJobUserTimeLimit     int64
-		LimitFlags              uint32
-		MinimumWorkingSetSize   uintptr
-		MaximumWorkingSetSize   uintptr
-		ActiveProcessLimit      uint32
-		Affinity                uintptr
-		PriorityClass           uint32
-		SchedulingClass         uint32
+func (g *windowsProcessGroup) setLimits(limits *ResourceLimits) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.job == 0 {
+		return ErrLimitsNotSupported
 	}
-	IoInfo struct {
-		ReadOperationCount  uint64
-		WriteOperationCount uint64
-		OtherOperationCount uint64
-		ReadTransferCount   uint64
-		WriteTransferCount  uint64
-		OtherTransferCount  uint64
+	if limits.MaxMemoryBytes > 0 {
+		g.limits.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_JOB_MEMORY
+		g.limits.JobMemoryLimit = uintptr(limits.MaxMemoryBytes)
 	}
-	ProcessMemoryLimit     uintptr
-	JobMemoryLimit         uintptr
-	PeakProcessMemoryLimit uintptr
-	PeakJobMemoryLimit     uintptr
+	if limits.MaxProcesses > 0 {
+		g.limits.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+		g.limits.BasicLimitInformation.ActiveProcessLimit = uint32(limits.MaxProcesses)
+	}
+	return g.applyLimits()
 }
 
-func (g *windowsProcessGroup) setLimits(limits *ResourceLimits) error {
-	if limits == nil {
-		return nil
-	}
+// limited reports whether the user asked for resource limits.
+func (g *windowsProcessGroup) limited() bool {
 	g.mu.RLock()
-	job := g.job
-	g.mu.RUnlock()
-	if job == 0 {
+	defer g.mu.RUnlock()
+	return g.limits.BasicLimitInformation.LimitFlags&
+		(windows.JOB_OBJECT_LIMIT_JOB_MEMORY|windows.JOB_OBJECT_LIMIT_ACTIVE_PROCESS) != 0
+}
+
+func (g *windowsProcessGroup) detach() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.job == 0 {
 		return nil
 	}
+	g.limits.BasicLimitInformation.LimitFlags &^= windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	return g.applyLimits()
+}
 
-	var info jobObjectExtendedLimitInformation
-	if limits.MaxMemoryBytes > 0 {
-		const JOB_OBJECT_LIMIT_JOB_MEMORY = 0x00000200
-		info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_MEMORY
-		info.JobMemoryLimit = uintptr(limits.MaxMemoryBytes)
+// jobObjectBasicAccountingInformation is JOBOBJECT_BASIC_ACCOUNTING_INFORMATION.
+type jobObjectBasicAccountingInformation struct {
+	TotalUserTime             int64
+	TotalKernelTime           int64
+	ThisPeriodTotalUserTime   int64
+	ThisPeriodTotalKernelTime int64
+	TotalPageFaultCount       uint32
+	TotalProcesses            uint32
+	ActiveProcesses           uint32
+	TotalTerminatedProcesses  uint32
+}
+
+func (g *windowsProcessGroup) alive() bool {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if g.job == 0 {
+		return false // without a job the children are not known
 	}
-
-	if limits.MaxProcesses > 0 {
-		const JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008
-		info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS
-		info.BasicLimitInformation.ActiveProcessLimit = uint32(limits.MaxProcesses)
-	}
-
-	if info.BasicLimitInformation.LimitFlags == 0 {
-		return nil
-	}
-
-	const JobObjectExtendedLimitInformation = 9
-	_, err := windows.SetInformationJobObject(
-		job,
-		JobObjectExtendedLimitInformation,
+	var info jobObjectBasicAccountingInformation
+	err := windows.QueryInformationJobObject(
+		g.job,
+		windows.JobObjectBasicAccountingInformation,
 		uintptr(unsafe.Pointer(&info)),
 		uint32(unsafe.Sizeof(info)),
+		nil,
 	)
-	return err
+	return err == nil && info.ActiveProcesses > 0
 }
 
 // resumeProcessThreads finds and resumes all threads belonging to the given PID.

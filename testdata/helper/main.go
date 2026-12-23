@@ -23,6 +23,8 @@ func main() {
 	spawnDepth := flag.Int("depth", 0, "Recursively spawn children to given depth")
 	echoStdin := flag.Bool("stdin", false, "Echo stdin lines to stdout until EOF")
 
+	stubbornChild := flag.Bool("stubborn-child", false, "Start a child that prints its PID and ignores signals")
+
 	flag.Parse()
 
 	if *echoStdin {
@@ -35,6 +37,17 @@ func main() {
 			os.Exit(1)
 		}
 		os.Exit(0)
+	}
+
+	// Before the PID is printed: tests cancel as soon as they read it.
+	if *ignoreSignals {
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, syscall.SIGTERM, os.Interrupt)
+		go func() {
+			for range sigCh {
+				// ignore
+			}
+		}()
 	}
 
 	if *printPid {
@@ -58,6 +71,15 @@ func main() {
 		fmt.Fprintln(os.Stderr, *stderrMsg)
 	}
 
+	if *stubbornChild {
+		cmd := exec.Command(os.Args[0], "-pid", "-ignore-sig", "-sleep=60s")
+		cmd.Stdout = os.Stdout
+		if err := cmd.Start(); err != nil {
+			fmt.Fprintf(os.Stderr, "spawn error: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
 	if *spawnDepth > 0 {
 		cmd := exec.Command(os.Args[0], fmt.Sprintf("-depth=%d", *spawnDepth-1), fmt.Sprintf("-sleep=%s", *sleepDuration))
 		cmd.Stdout = os.Stdout
@@ -76,16 +98,6 @@ func main() {
 		// simulate clean shutdown delay
 		time.Sleep(100 * time.Millisecond)
 		os.Exit(0)
-	}
-
-	if *ignoreSignals {
-		sigCh := make(chan os.Signal, 1)
-		signal.Notify(sigCh, syscall.SIGTERM, os.Interrupt)
-		go func() {
-			for range sigCh {
-				// ignore
-			}
-		}()
 	}
 
 	if *sleepDuration > 0 {

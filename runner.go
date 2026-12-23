@@ -157,6 +157,15 @@ func (r *Runner) Start() error {
 		return fmt.Errorf("trexec: process group setup failed: %w", err)
 	}
 
+	// Before the start, so that the command never runs without its limits.
+	if l := r.opts.resourceLimits; l != nil && (l.MaxMemoryBytes > 0 || l.MaxProcesses > 0) {
+		if err := r.group.setLimits(l); err != nil {
+			r.group.close()
+			r.forceTransition(StateDone)
+			return fmt.Errorf("trexec: resource limits: %w", err)
+		}
+	}
+
 	// Set up I/O pipes.
 	r.pipes = newPipeManager()
 	if r.opts.stdout != nil {
@@ -199,11 +208,6 @@ func (r *Runner) Start() error {
 		r.group.close()
 		r.forceTransition(StateDone)
 		return fmt.Errorf("trexec: process group activation failed: %w", err)
-	}
-
-	// Apply kernel resource limits if configured
-	if r.opts.resourceLimits != nil {
-		_ = r.group.setLimits(r.opts.resourceLimits)
 	}
 
 	r.transition(StateStarting, StateRunning)
@@ -308,6 +312,7 @@ func (r *Runner) runLifecycle() *Result {
 	select {
 	case <-r.procDone:
 		// Process exited on its own (no cancellation).
+		_ = r.group.detach()
 		return r.buildResult(false, false, false)
 
 	case <-r.ctxDone:
@@ -326,19 +331,7 @@ func (r *Runner) shutdownSequence() *Result {
 	// If grace period is zero, skip straight to force kill.
 	if r.opts.gracePeriod <= 0 {
 		r.transition(StateRunning, StateKilling)
-		_ = r.group.terminate()
-
-		// Hard deadline to prevent infinite hangs if terminate() fails or process is stuck in D state
-		killDeadline := time.NewTimer(5 * time.Second)
-		defer killDeadline.Stop()
-
-		select {
-		case <-r.procDone:
-			return r.buildResult(true, false, true)
-		case <-killDeadline.C:
-			r.pipes.forceClose()
-			return r.buildResult(true, false, true)
-		}
+		return r.forceKill()
 	}
 
 	// Phase 1: Graceful signal.
@@ -350,38 +343,52 @@ func (r *Runner) shutdownSequence() *Result {
 		return r.buildResult(true, true, false)
 	}
 
-	// Wait for grace period or process exit.
-	graceTimer := time.NewTimer(r.opts.gracePeriod)
-	defer graceTimer.Stop()
+	// Wait until the command and everything it started have exited.
+	if r.waitForGroup(r.opts.gracePeriod) {
+		return r.buildResult(true, true, false)
+	}
+
+	// Refresh PID snapshot before force-killing
+	if livePIDs, err := r.group.pids(); err == nil && len(livePIDs) > 0 {
+		r.trackedPIDs = livePIDs
+	}
+
+	// Grace period expired — escalate to force kill.
+	r.transition(StateStopping, StateKilling)
+	return r.forceKill()
+}
+
+// forceKill kills the whole group and waits until it is gone. The wait has a
+// limit, because a process can be stuck in the kernel.
+func (r *Runner) forceKill() *Result {
+	_ = r.group.terminate()
+	if !r.waitForGroup(5 * time.Second) {
+		r.pipes.forceClose()
+	}
+	return r.buildResult(true, false, true)
+}
+
+// waitForGroup waits until the command has exited and no process of its group
+// is left. It returns false if that takes longer than timeout.
+func (r *Runner) waitForGroup(timeout time.Duration) bool {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 
 	select {
 	case <-r.procDone:
-		// Process exited within grace period — graceful shutdown succeeded.
-		return r.buildResult(true, true, false)
+	case <-timer.C:
+		return false
+	}
 
-	case <-graceTimer.C:
-		// Refresh PID snapshot before force-killing
-		if r.group != nil {
-			if livePIDs, err := r.group.pids(); err == nil && len(livePIDs) > 0 {
-				r.trackedPIDs = livePIDs
-			}
-		}
-
-		// Grace period expired — escalate to force kill.
-		r.transition(StateStopping, StateKilling)
-		_ = r.group.terminate()
-
-		killDeadline := time.NewTimer(5 * time.Second)
-		defer killDeadline.Stop()
-
+	// There is no event for the end of a group, so it has to be polled.
+	for delay := time.Millisecond; r.group.alive(); delay = min(2*delay, 20*time.Millisecond) {
 		select {
-		case <-r.procDone:
-			return r.buildResult(true, false, true)
-		case <-killDeadline.C:
-			r.pipes.forceClose()
-			return r.buildResult(true, false, true)
+		case <-time.After(delay):
+		case <-timer.C:
+			return !r.group.alive()
 		}
 	}
+	return true
 }
 
 // buildResult constructs a Result from the current process state.
@@ -397,6 +404,15 @@ func (r *Runner) buildResult(cancelled, graceful, forceKilled bool) *Result {
 		ForceKilled:          forceKilled,
 		DescendantPIDs:       pids,
 		ProcessesCleaned:     len(pids),
+	}
+
+	select {
+	case <-r.procDone:
+	default:
+		// The process could not be killed in time, so procErr is not set yet.
+		result.ExitCode = -1
+		result.Error = &ExitError{ExitCode: -1, Cancelled: cancelled}
+		return result
 	}
 
 	if r.procErr != nil {

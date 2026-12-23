@@ -59,15 +59,16 @@ All functions and options are on [pkg.go.dev](https://pkg.go.dev/github.com/M1ra
 1. The context is cancelled.
 2. The whole group gets a signal: `SIGTERM` by default, `CTRL_BREAK_EVENT` on Windows.
 3. trexec waits for the grace period, 5 seconds by default.
-4. If the command is still running, the group is killed with `SIGKILL` or `TerminateJobObject`.
+4. If the command or anything it started is still running, the group is killed with `SIGKILL` or `TerminateJobObject`.
+
+When the command exits on its own, processes it left in the background are not touched.
 
 On Linux the command is also killed when the program that started it dies (`PR_SET_PDEATHSIG`).
 
 ## Limits
 
-- **Windows:** the Job Object is created with `SILENT_BREAKAWAY_OK`, so processes started by the command are not in the job. A process that ignores `CTRL_BREAK_EVENT` can survive the kill.
-- **Unix:** a process that moves to another group or session is not stopped. If the command itself exits in the grace period, processes in its group that ignored the signal are not killed.
-- **`WithResourceLimits`** only works on Windows. On Linux and macOS it does nothing.
+- **Processes that leave the group** are not stopped: `setsid` or `setpgid` on Unix, `CREATE_BREAKAWAY_FROM_JOB` on Windows.
+- **`WithResourceLimits`** only works on Windows. On other systems the command does not start and the error is `ErrLimitsNotSupported`.
 - **`DescendantPIDs` and `ProcessesCleaned`** include the command itself. On macOS they contain only the command.
 
 ## License
