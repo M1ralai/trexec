@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Chokqu/trexec"
+	"github.com/M1ralai/trexec"
 )
 
 // Event represents a structured lifecycle or execution event emitted by a process tree.

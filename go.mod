@@ -1,4 +1,4 @@
-module github.com/Chokqu/trexec
+module github.com/M1ralai/trexec
 
 go 1.26.4
 

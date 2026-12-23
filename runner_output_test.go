@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Chokqu/trexec"
+	"github.com/M1ralai/trexec"
 )
 
 func TestOutputSuccess(t *testing.T) {

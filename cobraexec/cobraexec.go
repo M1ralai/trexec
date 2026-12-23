@@ -4,7 +4,7 @@ import (
 	"context"
 	"io"
 
-	"github.com/Chokqu/trexec"
+	"github.com/M1ralai/trexec"
 )
 
 // CobraLikeCommand abstracts any CLI command exposing standard Cobra execution attributes.

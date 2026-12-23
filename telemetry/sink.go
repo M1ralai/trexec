@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Chokqu/trexec"
+	"github.com/M1ralai/trexec"
 )
 
 // LoggerSink writes telemetry events and metrics formatted as plain text to an io.Writer.

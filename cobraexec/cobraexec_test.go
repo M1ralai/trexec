@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Chokqu/trexec"
-	"github.com/Chokqu/trexec/cobraexec"
+	"github.com/M1ralai/trexec"
+	"github.com/M1ralai/trexec/cobraexec"
 )
 
 var helperBin string

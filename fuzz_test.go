@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Chokqu/trexec"
+	"github.com/M1ralai/trexec"
 )
 
 // FuzzContextCancellation tests that cancelling the context at arbitrary random millisecond

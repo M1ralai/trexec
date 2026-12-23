@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Chokqu/trexec"
-	"github.com/Chokqu/trexec/supervisor"
+	"github.com/M1ralai/trexec"
+	"github.com/M1ralai/trexec/supervisor"
 )
 
 // BenchmarkStandardExec measures baseline os/exec performance and allocations.

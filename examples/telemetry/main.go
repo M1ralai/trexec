@@ -7,8 +7,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/Chokqu/trexec"
-	"github.com/Chokqu/trexec/telemetry"
+	"github.com/M1ralai/trexec"
+	"github.com/M1ralai/trexec/telemetry"
 )
 
 func main() {

@@ -5,7 +5,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/Chokqu/trexec"
+	"github.com/M1ralai/trexec"
 )
 
 // RestartPolicy defines how the supervisor handles process termination.

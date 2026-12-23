@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Chokqu/trexec/watcher"
+	"github.com/M1ralai/trexec/watcher"
 )
 
 var helperBin string

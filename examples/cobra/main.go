@@ -8,8 +8,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/Chokqu/trexec"
-	"github.com/Chokqu/trexec/cobraexec"
+	"github.com/M1ralai/trexec"
+	"github.com/M1ralai/trexec/cobraexec"
 )
 
 // simpleCobraCommand represents a mock or minimal Cobra command execution structure.

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Chokqu/trexec/supervisor"
+	"github.com/M1ralai/trexec/supervisor"
 )
 
 func TestDefaultBackoff(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Chokqu/trexec/watcher"
+	"github.com/M1ralai/trexec/watcher"
 )
 
 func main() {

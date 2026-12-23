@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Chokqu/trexec"
+	"github.com/M1ralai/trexec"
 )
 
 func TestUnixProcessGroupIsolation(t *testing.T) {

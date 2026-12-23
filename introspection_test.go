@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Chokqu/trexec"
+	"github.com/M1ralai/trexec"
 )
 
 func TestDescendantPIDsTracking(t *testing.T) {

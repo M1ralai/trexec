@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Chokqu/trexec"
+	"github.com/M1ralai/trexec"
 )
 
 // ReloaderConfig configures the live-reloading process supervisor.

@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.0.0] - 2026-08-23
+## [0.4.0] - 2026-12-23
+
+### Changed
+- The module is now `github.com/M1ralai/trexec`. Versions up to 0.3.0 stay available as `github.com/Chokqu/trexec`.
+- Shorter README, with a list of the known limits.
+
+---
+
+## Before 0.4.0
+
 
 ### Added
 - **Core Process Tree Engine (`trexec`)**:
